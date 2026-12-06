@@ -7,7 +7,7 @@ EventiX es un sistema transaccional diseñado para centralizar y automatizar el 
 
 ---
 
-🔗 Enlace de descarga en Google Drive: [https://drive.google.com/drive/u/2/folders/1puQKU9CbvX9SFFOVql3vt5yPJ_POKYB1]
+🔗 Enlace de descarga en Google Drive: [https://drive.google.com/drive/u/2/folders/136rBDuzHf2VGWu_R15OyBzd5P59l610i]
 
 Para ejecutar el proyecto descargado: Extrae el archivo .zip.
 

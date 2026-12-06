@@ -78,5 +78,5 @@ Al inicializar la base de datos se cargan las credenciales de prueba y los catá
 
 ### Paso 1: Clonar el repositorio y configurar entorno
 ```bash
-git clone <URL_DEL_REPOSITORIO>
+git clone <[https://github.com/Nicolas8112/eventix-backend.git](https://github.com/Nicolas8112/eventix-backend.git)>
 cd eventix

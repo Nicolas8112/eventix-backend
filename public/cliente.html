@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EventiX — Compras en tiempo real</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <nav class="navbar">
+    <a class="navbar-marca" href="/cliente.html">EventiX</a>
+    <div class="navbar-links">
+      <a class="activo" href="/cliente.html">Compras en vivo</a>
+      <a href="/admin.html">Admin</a>
+    </div>
+  </nav>
+
+  <main class="contenedor">
+    <header class="encabezado">
+      <div>
+        <h1>Compras en tiempo real</h1>
+        <p class="subtitulo">1. Valida tu token y conecta · 2. Compra boletos y recibe confirmación al instante</p>
+      </div>
+      <span id="estadoBadge" class="badge-estado">Desconectado</span>
+    </header>
+
+    <section class="tarjeta">
+      <h2>Paso 1 — Conexión segura (JWT + Socket.IO)</h2>
+      <div class="barra-conexion">
+        <label for="tokenInput">Token JWT (sin "Bearer"):</label>
+        <input id="tokenInput" type="text" placeholder="Pega aquí tu JWT de cliente..." autocomplete="off" />
+        <button id="btnConectar" type="button">Conectar</button>
+      </div>
+    </section>
+
+    <section id="seccionCompra" class="tarjeta seccion-bloqueada">
+      <h2>Paso 2 — Realizar compra de boleto</h2>
+      <p id="ayudaCompra" class="subtitulo">Primero conéctate con tu token JWT en el Paso 1 para habilitar la compra.</p>
+
+      <form id="formCompra" class="grid-compra">
+        <div class="campo">
+          <label for="compradorNombre">Nombre del comprador</label>
+          <input id="compradorNombre" type="text" placeholder="Ej. Nicolás Córdoba" required disabled />
+        </div>
+
+        <div class="campo">
+          <label for="compradorCorreo">Correo del comprador</label>
+          <input id="compradorCorreo" type="text" placeholder="Ej. cliente@eventix.co" required disabled />
+        </div>
+
+        <div class="campo">
+          <label for="idBoleteria">Boletería (Plataforma — ID 1)</label>
+          <select id="idBoleteria" required disabled>
+            <option value="" selected disabled>Selecciona boletería...</option>
+            <option value="1">www.ticketmaster.com (#1)</option>
+            <option value="1">www.eventbrite.com (#2)</option>
+            <option value="1">www.tickethoy.com (#3)</option>
+            <option value="1">www.ticketexpress.com (#4)</option>
+            <option value="1">www.entradas.com (#5)</option>
+          </select>
+        </div>
+
+        <div class="campo">
+          <label for="idTipoBoleto">Tipo de boleto y precio</label>
+          <select id="idTipoBoleto" required disabled>
+            <option value="" selected disabled>Selecciona tipo de boleto...</option>
+            <option value="1">1 — General ($50)</option>
+            <option value="2">2 — VIP ($120)</option>
+            <option value="3">3 — Platino ($200)</option>
+          </select>
+        </div>
+
+        <div class="campo">
+          <label for="cantidad">Cantidad</label>
+          <input id="cantidad" type="text" placeholder="Ej. 1" required disabled />
+        </div>
+
+        <div class="campo campo-boton">
+          <button id="btnComprar" type="submit" disabled>Comprar boleto</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="tarjeta">
+      <h2>Actividad reciente</h2>
+      <ul id="eventos" class="lista-eventos"></ul>
+    </section>
+  </main>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const PEDIDOS_STORAGE_KEY = 'eventix_pedidos_v1';
+    const MAX_PEDIDOS = 100;
+
+    const lista = document.getElementById('eventos');
+    const badge = document.getElementById('estadoBadge');
+    const inputToken = document.getElementById('tokenInput');
+    const btnConectar = document.getElementById('btnConectar');
+
+    const seccionCompra = document.getElementById('seccionCompra');
+    const ayudaCompra = document.getElementById('ayudaCompra');
+    const formCompra = document.getElementById('formCompra');
+    const btnComprar = document.getElementById('btnComprar');
+    const selectBoleteria = document.getElementById('idBoleteria');
+    const selectTipoBoleto = document.getElementById('idTipoBoleto');
+    const camposCompra = [
+      document.getElementById('compradorNombre'),
+      document.getElementById('compradorCorreo'),
+      selectBoleteria,
+      selectTipoBoleto,
+      document.getElementById('cantidad'),
+      btnComprar,
+    ];
+
+    let socket = null;
+    let tokenActivo = '';
+
+    function log(texto) {
+      const li = document.createElement('li');
+      li.textContent = `${new Date().toLocaleTimeString()} — ${texto}`;
+      lista.prepend(li);
+    }
+
+    function guardarPedidoLocal(pedido) {
+      try {
+        const raw = localStorage.getItem(PEDIDOS_STORAGE_KEY);
+        const actuales = raw ? JSON.parse(raw) : [];
+        const actualizados = [pedido, ...actuales].slice(0, MAX_PEDIDOS);
+        localStorage.setItem(PEDIDOS_STORAGE_KEY, JSON.stringify(actualizados));
+      } catch {
+        // Ignora errores de almacenamiento local
+      }
+    }
+
+    function setEstado(conectado, texto) {
+      badge.textContent = texto;
+      badge.classList.toggle('conectado', conectado);
+
+      seccionCompra.classList.toggle('seccion-bloqueada', !conectado);
+      camposCompra.forEach((el) => {
+        el.disabled = !conectado;
+      });
+      ayudaCompra.textContent = conectado
+        ? 'Conexión activa: completa los datos y envía tu compra.'
+        : 'Primero conéctate con tu token JWT en el Paso 1 para habilitar la compra.';
+    }
+
+    btnConectar.addEventListener('click', () => {
+      const token = inputToken.value.trim();
+      if (!token) {
+        log('Ingresa un token JWT antes de conectar');
+        return;
+      }
+
+      if (socket) {
+        socket.disconnect();
+      }
+
+      tokenActivo = token;
+      socket = io({ auth: { token } });
+
+      socket.on('connect', () => {
+        setEstado(true, 'Conectado');
+        log('Conectado al servidor de tiempo real — compra habilitada');
+      });
+
+      socket.on('connect_error', (err) => {
+        tokenActivo = '';
+        setEstado(false, 'Error');
+        log('Error de conexión: ' + err.message);
+      });
+
+      socket.on('disconnect', () => {
+        setEstado(false, 'Desconectado');
+        log('Desconectado del servidor de tiempo real');
+      });
+
+      socket.on('venta:confirmada', (d) =>
+        log(`Compra confirmada #${d.idventa_boleto} — Total: $${d.monto_total}`)
+      );
+
+      socket.on('venta:nueva', (d) =>
+        log(`[ADMIN] Nueva venta #${d.idventa_boleto} — Total: $${d.monto_total}`)
+      );
+    });
+
+    formCompra.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!tokenActivo) {
+        log('No hay sesión activa. Conéctate primero con tu JWT.');
+        return;
+      }
+
+      const compradorNombre = document.getElementById('compradorNombre').value.trim();
+      const compradorCorreo = document.getElementById('compradorCorreo').value.trim();
+      const cantidad = Number(document.getElementById('cantidad').value);
+      const idboleteria = Number(selectBoleteria.value);
+      const idtipo_boleto = Number(selectTipoBoleto.value);
+      const textoBoleteria = selectBoleteria.options[selectBoleteria.selectedIndex]?.text ?? '';
+      const textoTipoBoleto = selectTipoBoleto.options[selectTipoBoleto.selectedIndex]?.text ?? '';
+
+      const payload = {
+        comprador_nombre: compradorNombre,
+        comprador_correo: compradorCorreo,
+        cantidad,
+        idboleteria,
+        idtipo_boleto,
+      };
+
+      btnComprar.disabled = true;
+      btnComprar.textContent = 'Procesando...';
+
+      try {
+        const res = await fetch('/ventas', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${tokenActivo}`,
+          },
+          body: JSON.stringify(payload),
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          log(`Error al comprar (${res.status}): ${data.error ?? data.message ?? 'Revisa los datos'}`);
+          return;
+        }
+
+        const idVenta = data?.venta?.idventa_boleto ?? data?.idventa_boleto ?? Date.now();
+        const total = data?.pago?.monto_total ?? data?.monto_total ?? '';
+
+        guardarPedidoLocal({
+          uid: `${idVenta}-${Date.now()}`,
+          idventa_boleto: idVenta,
+          comprador_nombre: compradorNombre,
+          comprador_correo: compradorCorreo,
+          cantidad,
+          idboleteria,
+          boleteria_label: textoBoleteria,
+          idtipo_boleto,
+          tipo_boleto_label: textoTipoBoleto,
+          monto_total: total,
+          fecha: new Date().toLocaleString(),
+        });
+
+        log(`Solicitud enviada OK — Venta #${idVenta}${total ? ` por $${total}` : ''} (guardada para Admin)`);
+      } catch (err) {
+        log(`Error de red al enviar la venta: ${err.message}`);
+      } finally {
+        btnComprar.disabled = !tokenActivo;
+        btnComprar.textContent = 'Comprar boleto';
+      }
+    });
+
+    setEstado(false, 'Desconectado');
+  </script>
+</body>
+</html>

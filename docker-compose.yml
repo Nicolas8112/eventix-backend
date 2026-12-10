@@ -1,0 +1,60 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: eventix
+      POSTGRES_PASSWORD: secreto123
+      POSTGRES_DB: eventix
+    volumes:
+      - datos_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eventix -d eventix"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  core:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://eventix:secreto123@db:5432/eventix
+      NOTIFICACIONES_URL: http://notificaciones:4002
+      PORT: 4001
+      TZ: America/Bogota
+    depends_on:
+      db:
+        condition: service_healthy
+
+  notificaciones:
+    build: ./servicios/notificaciones
+    env_file: ./servicios/notificaciones/.env
+    environment:
+      PORT: 4002
+      TZ: America/Bogota
+    depends_on:
+      db:
+        condition: service_healthy
+
+  gateway:
+    build: ./servicios/gateway
+    env_file: ./servicios/gateway/.env
+    environment:
+      CORE_URL: http://core:4001
+      NOTIFICACIONES_URL: http://notificaciones:4002
+      PORT: 4000
+      TZ: America/Bogota
+    ports:
+      - "4000:4000"
+    depends_on:
+      - core
+      - notificaciones
+
+  adminer:
+    image: adminer:latest
+    ports:
+      - "8080:8080"
+    depends_on:
+      - db
+
+volumes:
+  datos_pg:

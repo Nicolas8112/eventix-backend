@@ -1,0 +1,76 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Usuario {
+  id           Int            @id @default(autoincrement())
+  nombre       String         @db.Text
+  email        String         @unique @db.Text
+  passwordHash String         @db.Text
+  rol          String         @default("CLIENTE") @db.Text
+  ventas       Venta_Boleto[]
+  createdAt    DateTime       @default(now())
+}
+
+model Evento {
+  idevento    Int         @id @default(autoincrement())
+  nombre      String
+  fecha       DateTime    @db.Date
+  lugar       String?
+  descripcion String?
+  boleterias  Boleteria[]
+}
+
+model Lugar {
+  idlugar   Int    @id @default(autoincrement())
+  nombre    String
+  direccion String
+  capacidad Int
+}
+
+model Boleteria {
+  idboleteria Int            @id @default(autoincrement())
+  web         String?
+  idevento    Int
+  evento      Evento         @relation(fields: [idevento], references: [idevento])
+  ventas      Venta_Boleto[]
+}
+
+model Tipo_Boleto {
+  idtipo_boleto      Int            @id @default(autoincrement())
+  nombre_tipo_boleto String
+  precio             Decimal        @db.Decimal(10, 2)
+  stock              Int            @default(100)
+  estado             String         @default("Disponible")
+  ventas             Venta_Boleto[]
+}
+
+model Venta_Boleto {
+  idventa_boleto   Int         @id @default(autoincrement())
+  comprador_nombre String
+  comprador_correo String
+  cantidad         Int         @default(1)
+  usuarioId        Int?
+  usuario          Usuario?    @relation(fields: [usuarioId], references: [id])
+  idboleteria      Int
+  boleteria        Boleteria   @relation(fields: [idboleteria], references: [idboleteria])
+  idtipo_boleto    Int
+  tipoBoleto       Tipo_Boleto @relation(fields: [idtipo_boleto], references: [idtipo_boleto])
+  pago             Pago?
+  createdAt        DateTime    @default(now())
+}
+
+model Pago {
+  idpago             Int          @id @default(autoincrement())
+  metodo_pago        String
+  monto_total        Decimal      @db.Decimal(10, 2)
+  boletos_adquiridos Int
+  fecha_pago         DateTime     @default(now())
+  idventa_boleto     Int          @unique
+  venta              Venta_Boleto @relation(fields: [idventa_boleto], references: [idventa_boleto])
+}

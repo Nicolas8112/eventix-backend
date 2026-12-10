@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EventiX — Panel Administrador</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <nav class="navbar">
+    <a class="navbar-marca" href="/cliente.html">EventiX</a>
+    <div class="navbar-links">
+      <a href="/cliente.html">Compras en vivo</a>
+      <a class="activo" href="/admin.html">Admin</a>
+    </div>
+  </nav>
+
+  <main class="contenedor">
+    <header class="encabezado">
+      <div>
+        <h1>Gestión y depuración de pedidos — Admin</h1>
+        <p class="subtitulo">Conéctate con tu JWT de administrador para ver y depurar pedidos registrados</p>
+      </div>
+      <span id="estadoBadge" class="badge-estado">Desconectado</span>
+    </header>
+
+    <section class="tarjeta">
+      <h2>Conexión de administrador (JWT + Socket.IO)</h2>
+      <div class="barra-conexion">
+        <label for="tokenAdminInput">Token JWT (sin "Bearer"):</label>
+        <input id="tokenAdminInput" type="text" placeholder="Pega aquí tu JWT de administrador..." autocomplete="off" />
+        <button id="btnConectarAdmin" type="button">Conectar</button>
+      </div>
+      <p id="mensajeSeguridad" class="subtitulo" style="margin-top: 0.65rem;">
+        Ingresa y conecta un token JWT válido para habilitar la depuración de pedidos.
+      </p>
+    </section>
+
+    <section id="seccionPedidosAdmin" class="tarjeta seccion-bloqueada">
+      <div class="encabezado" style="margin-bottom: 0.9rem;">
+        <div>
+          <h2 style="margin-bottom: 0.15rem;">Pedidos registrados (<span id="contadorPedidos">0</span>)</h2>
+          <p class="subtitulo">Información guardada al presionar "Comprar boleto"</p>
+        </div>
+        <button id="btnDepurarTodo" type="button" disabled>Depurar todo</button>
+      </div>
+
+      <ul id="listaPedidosAdmin" class="lista-eventos"></ul>
+    </section>
+  </main>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const PEDIDOS_STORAGE_KEY = 'eventix_pedidos_v1';
+
+    const seccionPedidos = document.getElementById('seccionPedidosAdmin');
+    const listaPedidos = document.getElementById('listaPedidosAdmin');
+    const contadorPedidos = document.getElementById('contadorPedidos');
+    const btnDepurarTodo = document.getElementById('btnDepurarTodo');
+    const mensajeSeguridad = document.getElementById('mensajeSeguridad');
+    const badge = document.getElementById('estadoBadge');
+    const inputToken = document.getElementById('tokenAdminInput');
+    const btnConectar = document.getElementById('btnConectarAdmin');
+
+    let socket = null;
+    let adminAutorizado = false;
+
+    function obtenerRolJwt(token) {
+      try {
+        const partePayload = token.split('.')[1];
+        if (!partePayload) return '';
+        const base64 = partePayload.replace(/-/g, '+').replace(/_/g, '/');
+        const json = JSON.parse(atob(base64));
+        return String(json.rol ?? json.role ?? '').toUpperCase();
+      } catch {
+        return '';
+      }
+    }
+
+    function actualizarEstadoSeguridad(conectado, textoBadge, mensaje) {
+      adminAutorizado = conectado;
+      badge.textContent = textoBadge;
+      badge.classList.toggle('conectado', conectado);
+      seccionPedidos.classList.toggle('seccion-bloqueada', !conectado);
+      btnDepurarTodo.disabled = !conectado;
+      if (mensaje) {
+        mensajeSeguridad.textContent = mensaje;
+      }
+      renderizarPedidos();
+    }
+
+    function leerPedidos() {
+      try {
+        const raw = localStorage.getItem(PEDIDOS_STORAGE_KEY);
+        return raw ? JSON.parse(raw) : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function escribirPedidos(pedidos) {
+      try {
+        localStorage.setItem(PEDIDOS_STORAGE_KEY, JSON.stringify(pedidos));
+      } catch {
+        // Ignora errores de almacenamiento local
+      }
+    }
+
+    function agregarPedidoSiNoExiste(pedido) {
+      const actuales = leerPedidos();
+      const yaExiste = actuales.some(
+        (p) => p.uid === pedido.uid || (pedido.idventa_boleto && String(p.idventa_boleto) === String(pedido.idventa_boleto))
+      );
+      if (yaExiste) return;
+      escribirPedidos([pedido, ...actuales]);
+      renderizarPedidos();
+    }
+
+    function eliminarPedido(uid) {
+      if (!adminAutorizado) {
+        mensajeSeguridad.textContent = 'Acción bloqueada: debes conectarte con un JWT válido de administrador.';
+        return;
+      }
+      const filtrados = leerPedidos().filter((p) => p.uid !== uid);
+      escribirPedidos(filtrados);
+      renderizarPedidos();
+    }
+
+    function renderizarPedidos() {
+      const pedidos = leerPedidos();
+      contadorPedidos.textContent = String(pedidos.length);
+      listaPedidos.innerHTML = '';
+
+      if (!adminAutorizado) {
+        const bloqueado = document.createElement('li');
+        bloqueado.textContent = 'Conéctate con tu JWT de administrador arriba para ver y depurar los pedidos.';
+        listaPedidos.appendChild(bloqueado);
+        return;
+      }
+
+      if (pedidos.length === 0) {
+        const vacio = document.createElement('li');
+        vacio.textContent = 'No hay pedidos registrados para mostrar.';
+        listaPedidos.appendChild(vacio);
+        return;
+      }
+
+      pedidos.forEach((p) => {
+        const li = document.createElement('li');
+        li.style.display = 'flex';
+        li.style.flexWrap = 'wrap';
+        li.style.justifyContent = 'space-between';
+        li.style.alignItems = 'center';
+        li.style.gap = '0.75rem';
+
+        const info = document.createElement('div');
+        info.innerHTML = `
+          <strong>Venta #${p.idventa_boleto ?? '—'}</strong> · ${p.fecha ?? ''}<br />
+          Comprador: <strong>${p.comprador_nombre ?? '—'}</strong> (${p.comprador_correo ?? '—'})<br />
+          Boletería: ${p.boleteria_label || `ID ${p.idboleteria ?? '—'}`} |
+          Tipo: ${p.tipo_boleto_label || `ID ${p.idtipo_boleto ?? '—'}`} |
+          Cantidad: <strong>${p.cantidad ?? 1}</strong> |
+          Total: <strong>$${p.monto_total ?? '—'}</strong>
+        `;
+
+        const btnEliminar = document.createElement('button');
+        btnEliminar.type = 'button';
+        btnEliminar.textContent = 'Depurar';
+        btnEliminar.disabled = !adminAutorizado;
+        btnEliminar.style.height = '34px';
+        btnEliminar.style.padding = '0 0.85rem';
+        btnEliminar.style.fontSize = '0.84rem';
+        btnEliminar.addEventListener('click', () => eliminarPedido(p.uid));
+
+        li.appendChild(info);
+        li.appendChild(btnEliminar);
+        listaPedidos.appendChild(li);
+      });
+    }
+
+    btnDepurarTodo.addEventListener('click', () => {
+      if (!adminAutorizado) {
+        mensajeSeguridad.textContent = 'Acción bloqueada: debes conectarte con un JWT válido de administrador.';
+        return;
+      }
+      localStorage.removeItem(PEDIDOS_STORAGE_KEY);
+      renderizarPedidos();
+    });
+
+    btnConectar.addEventListener('click', () => {
+      const token = inputToken.value.trim();
+      if (!token) {
+        actualizarEstadoSeguridad(false, 'Desconectado', 'Ingresa un token JWT antes de conectar.');
+        return;
+      }
+
+      const rol = obtenerRolJwt(token);
+      if (rol !== 'ADMIN') {
+        if (socket) socket.disconnect();
+        actualizarEstadoSeguridad(
+          false,
+          'Sin permiso',
+          `El token ingresado tiene rol "${rol || 'desconocido'}". Se requiere rol ADMIN para depurar pedidos.`
+        );
+        return;
+      }
+
+      if (socket) {
+        socket.disconnect();
+      }
+
+      socket = io({ auth: { token } });
+
+      socket.on('connect', () => {
+        actualizarEstadoSeguridad(true, 'Conectado', 'Sesión de administrador verificada: depuración habilitada.');
+      });
+
+      socket.on('connect_error', (err) => {
+        actualizarEstadoSeguridad(false, 'Error', 'Error al validar el JWT: ' + err.message);
+      });
+
+      socket.on('disconnect', () => {
+        actualizarEstadoSeguridad(false, 'Desconectado', 'Sesión desconectada: depuración bloqueada.');
+      });
+
+      socket.on('venta:nueva', (d) => {
+        agregarPedidoSiNoExiste({
+          uid: `ws-${d.idventa_boleto ?? Date.now()}`,
+          idventa_boleto: d.idventa_boleto,
+          comprador_nombre: d.comprador_nombre ?? 'Cliente',
+          comprador_correo: d.comprador_correo ?? '—',
+          cantidad: d.cantidad ?? 1,
+          idboleteria: d.idboleteria ?? 1,
+          idtipo_boleto: d.idtipo_boleto ?? 1,
+          monto_total: d.monto_total ?? '—',
+          fecha: new Date().toLocaleString(),
+        });
+      });
+    });
+
+    actualizarEstadoSeguridad(false, 'Desconectado');
+  </script>
+</body>
+</html>
